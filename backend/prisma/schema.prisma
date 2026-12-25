@@ -1,0 +1,97 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SessionStatus {
+  CREATED
+  PROCESSING
+  DOCUMENTED
+  COMPLETED
+  FAILED
+}
+
+enum ClinicalNoteStatus {
+  DRAFT
+  IN_REVIEW
+  REVIEWED
+  SIGNED
+}
+
+model DocumentationSession {
+  id                String  @id @default(uuid())
+  ehrPatientId      String?
+  ehrPractitionerId String?
+  ehrEncounterId    String?
+
+  status SessionStatus @default(CREATED)
+
+  transcriptions Transcription[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ehrPatientId])
+  @@index([ehrEncounterId])
+}
+
+model Transcription {
+  id        String @id @default(uuid())
+  sessionId String
+
+  session DocumentationSession @relation(fields: [sessionId], references: [id])
+
+  providerId       String @unique
+  provider         String @default("ASSEMBLY_AI")
+  transcript       String @db.Text
+  speakers         Json
+  confidence       Float?
+  audioDuration    Float?
+  processingTimeMs Int?
+
+  clinicalNotes ClinicalNote[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sessionId])
+}
+
+model ClinicalNote {
+  id              String @id @default(uuid())
+  transcriptionId String
+
+  transcription Transcription @relation(fields: [transcriptionId], references: [id])
+
+  originalNote Json
+  currentNote  Json
+
+  status ClinicalNoteStatus @default(DRAFT)
+
+  provider         String  @default("GEMINI")
+  model            String?
+  processingTimeMs Int?
+
+  reviewStartedAt DateTime?
+  signedAt        DateTime?
+  signedById      String?
+  editTimeMs      Int?
+
+  ehrDocumentId String?   @unique
+  ehrSyncedAt   DateTime?
+
+  ehrSyncStartedAt DateTime?
+ehrFormId        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  signoffReportedAt DateTime?
+signoffReportedBy String?
+
+  @@index([transcriptionId])
+}
