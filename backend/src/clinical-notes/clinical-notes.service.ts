@@ -27,6 +27,15 @@ const ClinicalNoteSchema = z
   })
   .strict();
 
+const StoredSoap = z
+  .object({
+    subjective: z.string(),
+    objective: z.string(),
+    assessment: z.string(),
+    plan: z.string(),
+  })
+  .strict();
+
 @Injectable()
 export class ClinicalNotesService {
   private readonly ai: GoogleGenAI;
@@ -101,7 +110,7 @@ export class ClinicalNotesService {
     });
   }
 
-  async getClinicalNoteById(id: string) {
+  private async loadLocalNote(id: string) {
     const note = await this.prisma.clinicalNote.findUnique({
       where: { id },
       include: {
@@ -120,48 +129,92 @@ export class ClinicalNotesService {
     return note;
   }
 
-async startReview(id: string) {
-  const note = await this.getClinicalNoteById(id);
-
-  if (!note.ehrDocumentId) {
-    throw new BadRequestException(
-      'Clinical note must be synced to EHR before review',
+  async getClinicalNoteById(id: string) {
+    const note = await this.loadLocalNote(id);
+    if (!note.ehrDocumentId || note.status === 'SIGNED') return note;
+    const session = note.transcription.session;
+    const latest = await this.ehrService.readLinkedSoap(
+      session,
+      note.ehrDocumentId,
     );
+    const current = StoredSoap.safeParse(note.currentNote);
+    if (
+      current.success &&
+      JSON.stringify(current.data) === JSON.stringify(latest)
+    )
+      return note;
+    const result = await this.prisma.clinicalNote.updateMany({
+      where: {
+        id,
+        updatedAt: note.updatedAt,
+        status: note.status,
+        ehrDocumentId: note.ehrDocumentId,
+        transcription: {
+          session: {
+            id: session.id,
+            ehrPatientId: session.ehrPatientId,
+            ehrEncounterId: session.ehrEncounterId,
+          },
+        },
+      },
+      data: { currentNote: latest },
+    });
+    if (!result.count) {
+      const fresh = await this.loadLocalNote(id);
+      const saved = StoredSoap.safeParse(fresh.currentNote);
+      if (
+        fresh.ehrDocumentId === note.ehrDocumentId &&
+        saved.success &&
+        JSON.stringify(saved.data) === JSON.stringify(latest)
+      )
+        return fresh;
+      throw new ConflictException(
+        'Note changed during refresh. Reload the note.',
+      );
+    }
+    return this.loadLocalNote(id);
   }
 
-  if (note.status === 'IN_REVIEW') {
-    return note;
+  async startReview(id: string) {
+    const note = await this.loadLocalNote(id);
+
+    if (!note.ehrDocumentId) {
+      throw new BadRequestException(
+        'Clinical note must be synced to EHR before review',
+      );
+    }
+
+    if (note.status === 'IN_REVIEW') {
+      return note;
+    }
+
+    if (note.status !== 'DRAFT') {
+      throw new BadRequestException('Clinical note cannot be reviewed again');
+    }
+
+    const result = await this.prisma.clinicalNote.updateMany({
+      where: {
+        id,
+        status: 'DRAFT',
+        updatedAt: note.updatedAt,
+      },
+      data: {
+        status: 'IN_REVIEW',
+        reviewStartedAt: new Date(),
+      },
+    });
+
+    if (result.count === 0) {
+      throw new ConflictException('Clinical note status has changed');
+    }
+
+    return this.loadLocalNote(id);
   }
-
-  if (note.status !== 'DRAFT') {
-    throw new BadRequestException(
-      'Clinical note cannot be reviewed again',
-    );
-  }
-
-  const result = await this.prisma.clinicalNote.updateMany({
-    where: {
-      id,
-      status: 'DRAFT',
-      updatedAt: note.updatedAt,
-    },
-    data: {
-      status: 'IN_REVIEW',
-      reviewStartedAt: new Date(),
-    },
-  });
-
-  if (result.count === 0) {
-    throw new ConflictException(
-      'Clinical note status has changed',
-    );
-  }
-
-  return this.getClinicalNoteById(id);
-}
 
   async updateClinicalNote(id: string, body: unknown) {
-    const note = await this.getClinicalNoteById(id);
+    const note = await this.loadLocalNote(id);
+    if (note.ehrDocumentId)
+      throw new BadRequestException('Edit synced notes in OpenEMR.');
 
     if (note.status !== 'IN_REVIEW') {
       throw new BadRequestException(
@@ -195,11 +248,13 @@ async startReview(id: string) {
       );
     }
 
-    return this.getClinicalNoteById(id);
+    return this.loadLocalNote(id);
   }
 
   async signNote(id: string, dto: SignNoteDto) {
-    const note = await this.getClinicalNoteById(id);
+    const note = await this.loadLocalNote(id);
+    if (note.ehrDocumentId)
+      throw new BadRequestException('Sign synced notes in OpenEMR.');
 
     if (note.status === 'SIGNED') {
       throw new BadRequestException('Clinical note is already signed');
@@ -258,7 +313,7 @@ async startReview(id: string) {
     return {
       success: true,
       message: 'Clinical note signed successfully',
-      clinicalNote: await this.getClinicalNoteById(id),
+      clinicalNote: await this.loadLocalNote(id),
       metrics: {
         reviewDurationMs,
       },
@@ -267,9 +322,9 @@ async startReview(id: string) {
   async syncToEhr(id: string) {
     this.logger.log('SYNC: Fetching clinical note');
 
-const note = await this.getClinicalNoteById(id);
+    const note = await this.loadLocalNote(id);
 
-this.logger.log('SYNC: Clinical note fetched');
+    this.logger.log('SYNC: Clinical note fetched');
 
     if (note.ehrDocumentId) {
       throw new ConflictException('Clinical note is already synced to EHR');
@@ -295,45 +350,7 @@ this.logger.log('SYNC: Clinical note fetched');
 
     const session = note.transcription.session;
 
-    const { ehrPatientId, ehrEncounterId } = session;
-
-    if (!ehrPatientId || !ehrEncounterId) {
-      throw new BadRequestException(
-        'EHR patient and encounter IDs are required',
-      );
-    }
-
-this.logger.log('SYNC: Fetching EHR encounters');
-
-const encounters =
-  await this.ehrService.getPatientEncounters(
-    ehrPatientId,
-  );
-
-this.logger.log('SYNC: EHR encounters fetched');
-
-    const encounter = encounters.data?.find(
-      (item: any) =>
-        item.euuid === ehrEncounterId && item.puuid === ehrPatientId,
-    );
-
-    if (!encounter) {
-      throw new NotFoundException('Matching EHR encounter not found');
-    }
-
-    const identifiers = z
-      .object({
-        pid: z.coerce.number().int().positive(),
-        eid: z.coerce.number().int().positive(),
-      })
-      .safeParse(encounter);
-
-    if (!identifiers.success) {
-      throw new BadGatewayException('Invalid EHR patient or encounter ID');
-    }
-
-    const { pid, eid } = identifiers.data;
-
+    const { pid, eid } = await this.ehrService.resolveEncounter(session);
     const claimed = await this.prisma.clinicalNote.updateMany({
       where: {
         id,
@@ -356,21 +373,15 @@ this.logger.log('SYNC: EHR encounters fetched');
     }
 
     try {
-this.logger.log('SYNC: Creating EHR SOAP note');
+      this.logger.log('SYNC: Creating EHR SOAP note');
 
-const response = await this.ehrService.createSoapNote({
-  pid,
-  eid,
-  ...validatedNote.data,
-});
+      const response = await this.ehrService.createSoapNote({
+        pid,
+        eid,
+        ...validatedNote.data,
+      });
 
-this.logger.log('SYNC: EHR SOAP creation response received');
-      console.log('EHR response structure:', {
-  keys: response ? Object.keys(response) : [],
-  sid: response?.sid,
-  fid: response?.fid,
-});
-
+      this.logger.log('SYNC: EHR SOAP creation response received');
       const result = z
         .object({
           sid: z.coerce.number().int().positive(),
@@ -398,126 +409,63 @@ this.logger.log('SYNC: EHR SOAP creation response received');
         clinicalNote: updatedNote,
       };
     } catch (error) {
-  if (error instanceof z.ZodError) {
-    this.logger.error(
-      'Invalid EHR response structure',
-      JSON.stringify(error.issues),
+      if (error instanceof z.ZodError) {
+        this.logger.error(
+          'Invalid EHR response structure',
+          JSON.stringify(error.issues),
+        );
+      } else if (error instanceof Error) {
+        this.logger.error('EHR synchronization failed', error.message);
+      }
+
+      throw new BadGatewayException(
+        'EHR synchronization could not be confirmed. Verify the encounter before retrying.',
+      );
+    }
+  }
+  async completeReview(id: string, dto: CompleteReviewDto) {
+    const note = await this.loadLocalNote(id);
+
+    if (note.status !== 'IN_REVIEW') {
+      throw new BadRequestException('Clinical note must be in review');
+    }
+
+    if (!note.ehrDocumentId) {
+      throw new BadRequestException('Clinical note is not synced to EHR');
+    }
+
+    if (dto.signoffObserved !== true) {
+      throw new BadRequestException('Clinician sign-off must be observed');
+    }
+
+    const reviewedNote = await this.ehrService.readLinkedSoap(
+      note.transcription.session,
+      note.ehrDocumentId,
     );
-  } else if (error instanceof Error) {
-    this.logger.error(
-      'EHR synchronization failed',
-      error.message,
-    );
+    const result = await this.prisma.clinicalNote.updateMany({
+      where: {
+        id,
+        status: 'IN_REVIEW',
+        updatedAt: note.updatedAt,
+      },
+      data: {
+        currentNote: reviewedNote,
+        status: 'REVIEWED',
+        signoffReportedAt: new Date(),
+        signoffReportedBy: dto.reportedBy,
+        editTimeMs: dto.editTimeMs ?? null,
+      },
+    });
+
+    if (result.count === 0) {
+      throw new ConflictException('Clinical note has changed');
+    }
+
+    return {
+      success: true,
+      message: 'Clinical review completed',
+      signoffStatus: 'REPORTED',
+      clinicalNote: await this.loadLocalNote(id),
+    };
   }
-
-  throw new BadGatewayException(
-    'EHR synchronization could not be confirmed. Verify the encounter before retrying.',
-  );
-  }
-}
-async completeReview(id: string, dto: CompleteReviewDto) {
-  const note = await this.getClinicalNoteById(id);
-
-  if (note.status !== 'IN_REVIEW') {
-    throw new BadRequestException(
-      'Clinical note must be in review',
-    );
-  }
-
-  if (!note.ehrDocumentId) {
-    throw new BadRequestException(
-      'Clinical note is not synced to EHR',
-    );
-  }
-
-  if (dto.signoffObserved !== true) {
-    throw new BadRequestException(
-      'Clinician sign-off must be observed',
-    );
-  }
-
-  const { ehrPatientId, ehrEncounterId } =
-    note.transcription.session;
-
-  if (!ehrPatientId || !ehrEncounterId) {
-    throw new BadRequestException(
-      'Missing EHR identifiers',
-    );
-  }
-
-  const encounters =
-    await this.ehrService.getPatientEncounters(ehrPatientId);
-
-  const encounter = encounters.data?.find(
-    (item: any) =>
-      item.euuid === ehrEncounterId &&
-      item.puuid === ehrPatientId,
-  );
-
-  if (!encounter) {
-    throw new NotFoundException('EHR encounter not found');
-  }
-
-  const identifiers = z.object({
-    pid: z.coerce.number().int().positive(),
-    eid: z.coerce.number().int().positive(),
-    sid: z.coerce.number().int().positive(),
-  }).parse({
-    pid: encounter.pid,
-    eid: encounter.eid,
-    sid: note.ehrDocumentId,
-  });
-
-  const { pid, eid, sid } = identifiers;
-
-  const ehrNote = await this.ehrService.getSoapNote(
-    pid,
-    eid,
-    sid,
-  );
-
-  if (
-    Number(ehrNote?.id) !== sid ||
-    Number(ehrNote?.pid) !== pid
-  ) {
-    throw new BadGatewayException(
-      'EHR note identifiers do not match',
-    );
-  }
-
-  const reviewedNote = z.object({
-    subjective: z.string(),
-    objective: z.string(),
-    assessment: z.string(),
-    plan: z.string(),
-  }).parse(ehrNote);
-
-  const result = await this.prisma.clinicalNote.updateMany({
-    where: {
-      id,
-      status: 'IN_REVIEW',
-      updatedAt: note.updatedAt,
-    },
-    data: {
-      currentNote: reviewedNote,
-      status: 'REVIEWED',
-      signoffReportedAt: new Date(),
-      signoffReportedBy: dto.reportedBy,
-      editTimeMs: dto.editTimeMs ?? null,
-    },
-  });
-
-  if (result.count === 0) {
-    throw new ConflictException(
-      'Clinical note has changed',
-    );
-  }
-
-  return {
-    success: true,
-    message: 'Clinical review completed',
-    signoffStatus: 'REPORTED',
-    clinicalNote: await this.getClinicalNoteById(id),
-  };
-}
 }
