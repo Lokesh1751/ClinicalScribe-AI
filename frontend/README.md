@@ -1,36 +1,33 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ClinicalScribe AI
 
-## Getting Started
+Use only scripted or synthetic audio and dedicated synthetic encounters in a test sandbox. This frontend has no authentication. Keep credentials on the backend.
 
-First, run the development server:
+## Run locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Use Node 24 and start the Nest API with CORS enabled for http://localhost:3000. In this folder run
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+    cp -n .env.example .env.local
+    npm ci
+    npm run dev
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Open http://localhost:3000. Adjust the two public URLs before startup if needed. Keep an existing .env.local when replacing the frontend. Run npm run lint and npm run build for checks.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## API assumptions
 
-## Learn More
+All paths are relative to NEXT_PUBLIC_API_BASE_URL. Check routes against your Nest controllers. The clinical API is in src/features/clinical-notes/api.ts.
 
-To learn more about Next.js, take a look at the following resources:
+- GET /ehr/patients and GET /ehr/patients/:uuid/encounters return an object with a data array.
+- POST /documentation-sessions accepts ehrPatientId, ehrEncounterId and optional ehrPractitionerId as UUIDs and returns a session with id. GET on the same path lists sessions. If unavailable, history falls back to visits linked to notes.
+- POST /clinical-documentation/generate receives multipart audio and sessionId. Returns sessionId and clinicalNote.id.
+- GET /clinical-notes returns notes with transcription. GET /clinical-notes/:id returns one with transcription.session. Use local note IDs for all note routes.
+- POST /clinical-notes/:id/sync takes no body. Confirm the patient and encounter first. Only the backend should resolve numeric OpenEMR IDs and enforce atomic duplicate protection. For uncertain writes, reconcile with the encounter before retrying.
+- PATCH /clinical-notes/:id/review starts review. Use Open EHR, locate the same patient, encounter and SOAP ID. A clinician must review, edit as needed and sign in OpenEMR.
+- PATCH /clinical-notes/:id/review/complete sends reportedBy, signoffObserved=true and optional editTimeMs. The backend should fetch the edited SOAP, preserve originalNote and record REVIEWED or signoffReportedAt. Manual reporting does not verify signatures.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Metrics
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Time active editing separately and enter seconds at completion. Use zero for no edits and leave unknown values blank. Averages include recorded values only. Reference files stay in browser memory. Provide a JSON array with one object per independent reference, for example
 
-## Deploy on Vercel
+    [{"noteId":"local-note-uuid","subjective":"...","objective":"...","assessment":"...","plan":"..."}]
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Section match = matching original sections divided by four times the count of matched note IDs. This wording-sensitive measure cannot establish clinical accuracy. Independently assess unsupported facts, omissions, negations and planned versus completed actions with a clinician before publishing results.
