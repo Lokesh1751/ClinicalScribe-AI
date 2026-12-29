@@ -6,6 +6,8 @@ export interface Encounter {
   date: string;
   reason: string | null;
   pc_catname: string | null;
+  facility_id?: number;
+  pc_catid?: number;
   facility_name: string | null;
   provider_uuid: string | null;
 }
