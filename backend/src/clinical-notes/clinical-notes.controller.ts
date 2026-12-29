@@ -47,11 +47,15 @@ export class ClinicalNotesController {
     return this.clinicalNotesService.syncToEhr(id);
   }
 
-@Patch(':id/review/complete')
-completeReview(
-  @Param('id', ParseUUIDPipe) id: string,
-  @Body() dto: CompleteReviewDto,
-) {
-  return this.clinicalNotesService.completeReview(id, dto);
-}
+  @Patch(':id/review/complete')
+  completeReview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CompleteReviewDto,
+  ) {
+    return this.clinicalNotesService.completeReview(id, dto);
+  }
+  @Patch(':id/draft')
+  updateDraft(@Param('id') id: string, @Body() body: unknown) {
+    return this.clinicalNotesService.updateDraft(id, body);
+  }
 }

@@ -468,4 +468,49 @@ export class ClinicalNotesService {
       clinicalNote: await this.loadLocalNote(id),
     };
   }
+  async updateDraft(id: string, body: unknown) {
+    const schema = z
+      .object({
+        subjective: z.string().trim().min(1),
+        objective: z.string().trim().min(1),
+        assessment: z.string().trim().min(1),
+        plan: z.string().trim().min(1),
+        updatedAt: z.string().datetime(),
+      })
+      .strict();
+
+    const validated = schema.safeParse(body);
+
+    if (!validated.success) {
+      throw new BadRequestException(
+        'Invalid SOAP note. All fields are required.',
+      );
+    }
+
+    const { updatedAt, ...currentNote } = validated.data;
+
+    const result = await this.prisma.clinicalNote.updateMany({
+      where: {
+        id,
+        status: 'DRAFT',
+        ehrDocumentId: null,
+        ehrSyncStartedAt: null,
+        ehrSyncedAt: null,
+        updatedAt: new Date(updatedAt),
+      },
+      data: {
+        currentNote,
+      },
+    });
+
+    if (result.count === 0) {
+      throw new ConflictException('Note has changed or is no longer editable.');
+    }
+
+    return {
+      success: true,
+      message: 'SOAP note updated successfully',
+      clinicalNote: await this.getClinicalNoteById(id),
+    };
+  }
 }
