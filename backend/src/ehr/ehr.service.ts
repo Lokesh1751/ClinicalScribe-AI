@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
 import { CreateSoapNoteDto } from './dto/create-soap-note.dto.js';
+import { CreateEncounterDto } from './dto/create-encounter.dto.js';
 
 const identifier = z
   .union([z.number(), z.string().regex(/^[1-9]\d*$/)])
@@ -60,8 +61,19 @@ export class EhrService {
           signal: AbortSignal.timeout(15000),
         },
       );
-      if (!response.ok)
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => null);
+
+        this.logger.error({
+          status: response.status,
+          error: errorBody?.error,
+          description: errorBody?.error_description,
+          hint: errorBody?.hint,
+          message: errorBody?.message,
+        });
+
         throw new BadGatewayException('EHR authentication failed');
+      }
       const data = await response.json();
       if (typeof data?.access_token !== 'string' || !data.access_token)
         throw new BadGatewayException('EHR access token not received');
@@ -102,10 +114,26 @@ export class EhrService {
         this.accessToken = null;
         this.tokenExpiresAt = 0;
       }
-      if (!response.ok)
-        throw new BadGatewayException(
-          `EHR API request failed with status ${response.status}`,
+      if (!response.ok) {
+        const errorBody = await response.text();
+
+        this.logger.error(
+          JSON.stringify(
+            {
+              method,
+              status: response.status,
+              responseBody: errorBody,
+            },
+            null,
+            2,
+          ),
         );
+
+        throw new BadGatewayException({
+          message: `EHR API request failed with status ${response.status}`,
+          details: errorBody,
+        });
+      }
       return await response.json();
     } catch (error) {
       if (error instanceof BadGatewayException) throw error;
@@ -195,4 +223,31 @@ export class EhrService {
       );
     return soap.parse(result.data);
   }
+  async createEncounter(patientId: string, dto: CreateEncounterDto) {
+    const response = await this.ehrRequest(
+      `/patient/${encodeURIComponent(patientId)}/encounter`,
+      'POST',
+      {
+        date: dto.date,
+        reason: dto.reason,
+        facility_id: dto.facility_id,
+        pc_catid: dto.pc_catid,
+        class_code: 'AMB',
+      },
+    );
+
+    if (
+      Object.keys(response?.validationErrors ?? {}).length ||
+      Object.keys(response?.internalErrors ?? {}).length
+    ) {
+      throw new BadGatewayException({
+        message: 'EHR encounter creation failed',
+        validationErrors: response.validationErrors,
+        internalErrors: response.internalErrors,
+      });
+    }
+
+    return response;
+  }
+
 }
