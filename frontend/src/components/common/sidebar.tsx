@@ -14,7 +14,6 @@ const links = [
   ["patients", "Patients", Users],
   ["sessions", "Sessions", AudioLines],
   ["clinical-notes", "Clinical notes", NotebookPen],
-  ["metrics", "Metrics", ChartColumn],
 ] as const;
 export function Sidebar() {
   const path = usePathname();

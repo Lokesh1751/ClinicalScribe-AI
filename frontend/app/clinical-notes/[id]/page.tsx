@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Title, Failure } from "@/src/components/common/workspace";
 import { usePatients } from "@/src/features/patients/patient.hooks";
 import { usePatientEncounters } from "@/src/features/encounters/encounter.hooks";
-import {ClinicalNoteSkeleton} from "@/src/components/common/clinical-note-skeleton"
+import { ClinicalNoteSkeleton } from "@/src/components/common/clinical-note-skeleton";
 import {
   useNote,
   stage,
@@ -17,16 +17,17 @@ import {
   type Note,
   type Action,
 } from "@/src/features/clinical-notes/api";
-
+import { apiClient } from "@/src/lib/api-client";
+import type { Soap } from "@/src/features/clinical-notes/api";
 export default function Page() {
   const { id } = useParams<{ id: string }>();
   const q = useNote(id);
   if (q.isError) return <Failure error={q.error} reload={q.refetch} />;
-  if (q.isPending) return <ClinicalNoteSkeleton />
+  if (q.isPending) return <ClinicalNoteSkeleton />;
   return (
     <Detail
       key={id}
-      note={q.data}
+      note={q.data as Note & { updatedAt: string }}
       refresh={q.refetch}
       fetching={q.isFetching}
     />
@@ -37,7 +38,7 @@ function Detail({
   refresh,
   fetching,
 }: {
-  note: Note;
+  note: Note & { updatedAt: string };
   refresh: () => void;
   fetching: boolean;
 }) {
@@ -58,6 +59,54 @@ function Detail({
   const [name, setName] = useState("");
   const [seconds, setSeconds] = useState("");
   const cache = useQueryClient();
+
+  const [isEditing, setIsEditing] = useState(false);
+
+  const [editedSoap, setEditedSoap] = useState<Soap>(n.currentNote);
+
+  const [editVersion, setEditVersion] = useState(n.updatedAt);
+
+  const canEdit =
+    n.status === "DRAFT" && !n.ehrDocumentId && !n.ehrSyncStartedAt;
+
+  const editMutation = useMutation({
+    mutationFn: async () => {
+      const { data } = await apiClient.patch(`/clinical-notes/${n.id}/draft`, {
+        ...editedSoap,
+        updatedAt: editVersion,
+      });
+
+      return data;
+    },
+
+    onSuccess: async (data) => {
+      cache.setQueryData(["notes", n.id], data.clinicalNote);
+
+      setIsEditing(false);
+      setConfirmed(false);
+
+      await cache.invalidateQueries({
+        queryKey: ["notes"],
+      });
+    },
+  });
+
+  const handleEdit = () => {
+    editMutation.reset();
+    setEditedSoap({ ...n.currentNote });
+    setEditVersion(n.updatedAt);
+    setConfirmed(false);
+    show(false);
+    setIsEditing(true);
+  };
+
+  const handleCancel = () => {
+    setEditedSoap({ ...n.currentNote });
+    setIsEditing(false);
+    editMutation.reset();
+  };
+
+  const isValid = sections.every((key) => editedSoap[key]?.trim());
   const m = useMutation({
     mutationFn: (action: Action) => updateNote(n.id, action),
     onSettled: async () => {
@@ -156,6 +205,8 @@ function Detail({
                     disabled={
                       !confirmed ||
                       busy ||
+                      isEditing ||
+                      editMutation.isPending ||
                       patients.isFetching ||
                       encounters.isFetching ||
                       n.status !== "DRAFT"
@@ -243,6 +294,7 @@ function Detail({
                   required
                   checked={observed}
                   onChange={(e) => setObserved(e.target.checked)}
+                  disabled={isEditing || editMutation.isPending}
                 />{" "}
                 I observed clinician sign-off for this note in OpenEMR.
               </label>
@@ -259,65 +311,133 @@ function Detail({
           <p>Manual report recorded. OpenEMR holds the signature.</p>
         )}
       </div>
-<div className="grid gap-5 lg:grid-cols-2 items-start">
-  <section className="panel flex h-[600px] flex-col gap-5">
-    <div className="line shrink-0">
-      <h2>SOAP note</h2>
+      <div className="grid gap-5 lg:grid-cols-2 items-start">
+        <section className="panel flex h-[600px] flex-col gap-5">
+          <div className="line shrink-0">
+            <h2>{isEditing ? "Edit SOAP note" : "SOAP note"}</h2>
 
-      <button
-        className="link"
-        onClick={() => show(!original)}
-      >
-        {original ? "View current" : "View AI original"}
-      </button>
-    </div>
+            {!isEditing && (
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => show(!original)}
+                >
+                  {original ? "View current" : "View AI original"}
+                </button>
 
-    <div className="min-h-0 flex-1 overflow-y-auto space-y-5 pr-3">
-      {sections.map((k) => (
-        <article key={k} className="border-t pt-4">
-          <h3 className="capitalize font-semibold text-teal-800 mb-2">
-            {k}
-          </h3>
-
-          <p className="whitespace-pre-wrap leading-6">
-            {typeof soap?.[k] === "string"
-              ? soap[k]
-              : JSON.stringify(soap?.[k] ?? "Not documented")}
-          </p>
-        </article>
-      ))}
-    </div>
-
-    <p className="sub shrink-0 border-t pt-3">
-      Generation · {(n.processingTimeMs / 1000).toFixed(1)} s
-    </p>
-  </section>
-
-  <section className="panel flex h-[600px] flex-col gap-5">
-    <h2 className="shrink-0">Visit transcript</h2>
-
-    <div className="min-h-0 flex-1 overflow-y-auto space-y-5 pr-3">
-      {Array.isArray(t.speakers) && t.speakers.length ? (
-        t.speakers.map((u, i) => (
-          <div key={i}>
-            <div className="text-xs font-semibold text-teal-700 mb-1">
-              Speaker {u.speaker} · {Math.floor(u.start / 60000)}:
-              {String(Math.floor(u.start / 1000) % 60).padStart(2, "0")}
-            </div>
-
-            <p className="leading-6">{u.text}</p>
+                {canEdit && !original && !uncertain && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={handleEdit}
+                  >
+                    Edit
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
-        ))
-      ) : (
-        <p>{t.transcript}</p>
-      )}
-    </div>
 
-    <p className="sub shrink-0 border-t pt-3">
-      Transcription · {(t.processingTimeMs / 1000).toFixed(1)} s
-    </p>
-  </section>
-</div>
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-5 pr-3">
+            {sections.map((key) => (
+              <article key={key} className="border-t pt-4">
+                <h3 className="capitalize font-semibold text-teal-800 mb-2">
+                  {key}
+                </h3>
+
+                {isEditing ? (
+                  <textarea
+                    aria-label={key}
+                    className="field w-full min-h-28 resize-y leading-6"
+                    rows={4}
+                    value={editedSoap[key] ?? ""}
+                    disabled={editMutation.isPending}
+                    onChange={(e) =>
+                      setEditedSoap((prev) => ({
+                        ...prev,
+                        [key]: e.target.value,
+                      }))
+                    }
+                  />
+                ) : (
+                  <p className="whitespace-pre-wrap leading-6">
+                    {soap?.[key] || "Not documented"}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+
+          {editMutation.isError && (
+            <p className="alert" role="alert">
+              {errorText(editMutation.error)}
+            </p>
+          )}
+
+          {isEditing ? (
+            <div className="flex justify-end gap-3 shrink-0 border-t pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={editMutation.isPending}
+                onClick={handleCancel}
+              >
+                Cancel
+              </Button>
+
+              <Button
+                type="button"
+                disabled={
+                  editMutation.isPending ||
+                  !isValid ||
+                  !canEdit ||
+                  editVersion !== n.updatedAt
+                }
+                onClick={() => editMutation.mutate()}
+              >
+                {editMutation.isPending ? "Saving…" : "Save changes"}
+              </Button>
+            </div>
+          ) : (
+            <p className="sub shrink-0 border-t pt-3">
+              Generation · {(n.processingTimeMs / 1000).toFixed(1)} s
+            </p>
+          )}
+
+          {isEditing && editVersion !== n.updatedAt && (
+            <p className="alert">
+              This note has changed. Cancel and reload before editing again.
+            </p>
+          )}
+        </section>
+
+        <section className="panel flex h-[600px] flex-col gap-5">
+          <h2 className="shrink-0">Visit transcript</h2>
+
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-5 pr-3">
+            {Array.isArray(t.speakers) && t.speakers.length ? (
+              t.speakers.map((u, i) => (
+                <div key={i}>
+                  <div className="text-xs font-semibold text-teal-700 mb-1">
+                    Speaker {u.speaker} · {Math.floor(u.start / 60000)}:
+                    {String(Math.floor(u.start / 1000) % 60).padStart(2, "0")}
+                  </div>
+
+                  <p className="leading-6">{u.text}</p>
+                </div>
+              ))
+            ) : (
+              <p>{t.transcript}</p>
+            )}
+          </div>
+
+          <p className="sub shrink-0 border-t pt-3">
+            Transcription · {(t.processingTimeMs / 1000).toFixed(1)} s
+          </p>
+        </section>
+      </div>
     </div>
   );
 }
