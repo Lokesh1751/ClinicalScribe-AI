@@ -22,6 +22,22 @@ enum ClinicalNoteStatus {
   SIGNED
 }
 
+model User {
+  id               String    @id @default(uuid())
+  name             String
+  email            String    @unique
+  passwordHash     String
+  isActive         Boolean   @default(true)
+
+  sessionTokenHash String?   @unique
+  sessionExpiresAt DateTime?
+  lastLoginAt      DateTime?
+
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+
 model DocumentationSession {
   id                String  @id @default(uuid())
   ehrPatientId      String?
@@ -85,13 +101,13 @@ model ClinicalNote {
   ehrSyncedAt   DateTime?
 
   ehrSyncStartedAt DateTime?
-ehrFormId        String?
+  ehrFormId        String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   signoffReportedAt DateTime?
-signoffReportedBy String?
+  signoffReportedBy String?
 
   @@index([transcriptionId])
 }
