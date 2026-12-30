@@ -1,0 +1,29 @@
+{
+  "name": "clinicalscribe-ai",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "backend:install": "cd backend && npm install",
+    "frontend:install": "cd frontend && npm install",
+    "install:all": "npm run backend:install && npm run frontend:install",
+    "backend:dev": "cd backend && npm run start:dev",
+    "frontend:dev": "cd frontend && npm run dev",
+    "dev": "concurrently \"npm run backend:dev\" \"npm run frontend:dev\"",
+    "backend:build": "cd backend && npm run build",
+    "frontend:build": "cd frontend && npm run build",
+    "build": "npm run backend:build && npm run frontend:build",
+    "backend:start": "cd backend && npm run start:prod",
+    "frontend:start": "cd frontend && npm run start",
+    "start": "concurrently \"npm run backend:start\" \"npm run frontend:start\"",
+    "backend:lint": "cd backend && npm run lint",
+    "frontend:lint": "cd frontend && npm run lint",
+    "lint": "npm run backend:lint && npm run frontend:lint",
+    "backend:test": "cd backend && npm run test",
+    "db:generate": "cd backend && npx prisma generate --config prisma7.config.ts",
+    "db:migrate": "cd backend && npx prisma migrate dev --config prisma7.config.ts",
+    "db:studio": "cd backend && npx prisma studio --config prisma7.config.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
