@@ -731,10 +731,6 @@ export type EnumClinicalNoteStatusFieldUpdateOperationsInput = {
   set?: $Enums.ClinicalNoteStatus
 }
 
-export type NullableDateTimeFieldUpdateOperationsInput = {
-  set?: Date | string | null
-}
-
 export type ClinicalNoteCreateWithoutTranscriptionInput = {
   id?: string
   originalNote: Prisma.JsonNullValueInput | runtime.InputJsonValue

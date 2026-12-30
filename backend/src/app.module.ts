@@ -8,6 +8,7 @@ import { ClinicalNotesModule } from './clinical-notes/clinical-notes.module.js';
 import { ClinicalDocumentationModule } from './clinical-documentation/clinical-documentation.module.js';
 import { DocumentationSessionsModule } from './documentation-sessions/documentation-sessions.module.js';
 import { EhrModule } from './ehr/ehr.module.js';
+import { AuthModule } from './auth/auth.module.js';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { EhrModule } from './ehr/ehr.module.js';
     DocumentationSessionsModule,
     DocumentationSessionsModule,
     EhrModule,
+    AuthModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -361,20 +361,8 @@ export type DocumentationSessionScalarRelationFilter = {
   isNot?: Prisma.DocumentationSessionWhereInput
 }
 
-export type StringFieldUpdateOperationsInput = {
-  set?: string
-}
-
-export type NullableStringFieldUpdateOperationsInput = {
-  set?: string | null
-}
-
 export type EnumSessionStatusFieldUpdateOperationsInput = {
   set?: $Enums.SessionStatus
-}
-
-export type DateTimeFieldUpdateOperationsInput = {
-  set?: Date | string
 }
 
 export type DocumentationSessionCreateNestedOneWithoutTranscriptionsInput = {
