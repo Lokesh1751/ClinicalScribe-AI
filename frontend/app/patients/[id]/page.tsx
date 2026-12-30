@@ -162,6 +162,7 @@ function Patient({ id }: { id: string }) {
       hint = "Encounter #" + encounter.eid + " was found. Do not recreate it.";
       setRetry(encounter);
       let soap: string[] = [];
+      let soapUnverified = false;
       if ("euuid" in request) {
         const current = await visits.refetch({ throwOnError: true });
         if (
@@ -178,7 +179,21 @@ function Patient({ id }: { id: string }) {
             "This visit no longer matches the patient. Check OpenEMR.",
           );
         }
-        soap = await getSoap(encounter);
+        try {
+          soap = await getSoap(encounter);
+        } catch (error) {
+          if (
+            errorText(error).trim() !== "EHR API request failed with status 404"
+          ) {
+            throw error;
+          }
+
+          soapUnverified = true;
+
+          setMessage(
+            "SOAP note could not be verified. Check OpenEMR before starting documentation.",
+          );
+        }
       }
       hint =
         "Session lookup failed for encounter #" +
@@ -186,6 +201,13 @@ function Patient({ id }: { id: string }) {
         ". Retry from its row.";
       function finish(choices: Session[]) {
         setOpen(false);
+        if (soapUnverified) {
+          const confirmed = window.confirm(
+            `Have you verified that patient #${encounter.pid}, encounter #${encounter.eid} has no SOAP note in OpenEMR?`,
+          );
+
+          if (!confirmed) return finish([]);
+        }
         setRetry(null);
         setView({ visit: encounter, soap, choices });
         setTarget("");

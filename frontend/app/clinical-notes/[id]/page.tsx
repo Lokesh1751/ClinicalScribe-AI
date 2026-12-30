@@ -251,9 +251,7 @@ function Detail({
               <a
                 className="link"
                 href={
-                  process.env.NEXT_PUBLIC_EHR_URL ||
-                  "https://eleven.openemr.io/a/openemr"
-                }
+                  process.env.NEXT_PUBLIC_EHR_URL || ''                }
                 target="_blank"
                 rel="noopener noreferrer"
               >
