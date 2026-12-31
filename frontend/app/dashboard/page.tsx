@@ -6,6 +6,10 @@ import { Entries, Failure, Title } from "@/src/components/common/workspace";
 import { PageSkeleton } from "@/src/components/common/visit-skeletons";
 export default function Dashboard() {
   const q = useNotes();
+  if (q.isPending) {
+    return <PageSkeleton screen="dashboard" />;
+  }
+
   const notes = q.data ?? [];
   const times = notes.flatMap((n) =>
     typeof n.editTimeMs === "number" ? [n.editTimeMs] : [],
@@ -60,8 +64,6 @@ export default function Dashboard() {
           </div>
           {q.isError ? (
             <Failure error={q.error} reload={q.refetch} />
-          ) : q.isPending ? (
-            <PageSkeleton screen="dashboard" />
           ) : (
             <Entries notes={notes.slice(0, 6)} />
           )}

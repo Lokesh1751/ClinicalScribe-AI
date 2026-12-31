@@ -8,6 +8,7 @@ import { Header } from "./header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser, AUTH_QUERY_KEY } from "@/src/features/auth/auth.hooks";
+import { PageSkeleton } from "./visit-skeletons";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -51,10 +52,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   if (isPending || !user) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[#f5f8f9]">
-        <Skeleton className="h-12 w-12 rounded-xl" />
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-4 w-32" />
+      <div className="min-h-screen bg-[#f5f8f9] lg:pl-60">
+        <Sidebar />
+
+        <div className="h-16 border-b bg-white" />
+
+        <main className="mx-auto max-w-7xl p-4 sm:p-8 xl:p-10">
+          <PageSkeleton screen="dashboard" />
+        </main>
       </div>
     );
   }

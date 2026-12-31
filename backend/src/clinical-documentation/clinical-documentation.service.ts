@@ -18,39 +18,32 @@ export class ClinicalDocumentationService {
     private readonly configService: ConfigService,
   ) {}
 
-  async generateDocumentation(
-    sessionId: string,
-    file: Express.Multer.File,
-  ) {
+  async generateDocumentation(sessionId: string, file: Express.Multer.File) {
     const startTime = Date.now();
 
     if (!file?.buffer?.length) {
       throw new BadRequestException('Audio file is required');
     }
 
-    const session =
-      await this.prisma.documentationSession.findUnique({
-        where: { id: sessionId },
-      });
+    const session = await this.prisma.documentationSession.findUnique({
+      where: { id: sessionId },
+    });
 
     if (!session) {
-      throw new NotFoundException(
-        'Documentation session not found',
-      );
+      throw new NotFoundException('Documentation session not found');
     }
 
-    const claimedSession =
-      await this.prisma.documentationSession.updateMany({
-        where: {
-          id: sessionId,
-          status: {
-            in: ['CREATED', 'FAILED'],
-          },
+    const claimedSession = await this.prisma.documentationSession.updateMany({
+      where: {
+        id: sessionId,
+        status: {
+          in: ['CREATED', 'FAILED'],
         },
-        data: {
-          status: 'PROCESSING',
-        },
-      });
+      },
+      data: {
+        status: 'PROCESSING',
+      },
+    });
 
     if (claimedSession.count === 0) {
       throw new ConflictException(
@@ -59,55 +52,44 @@ export class ClinicalDocumentationService {
     }
 
     try {
-      const transcription =
-        await this.transcriptionService.transcribe(file);
+      const transcription = await this.transcriptionService.transcribe(file);
 
       if (!transcription.transcript?.trim()) {
-        throw new BadRequestException(
-          'No speech detected in audio',
-        );
+        throw new BadRequestException('No speech detected in audio');
       }
 
-      const generatedNote =
-        await this.clinicalNotesService.generateNote({
-          transcriptionId: transcription.transcriptionId,
-          transcript: transcription.transcript,
-          speakers: transcription.speakers,
-        });
+      const generatedNote = await this.clinicalNotesService.generateNote({
+        transcriptionId: transcription.transcriptionId,
+        transcript: transcription.transcript,
+        speakers: transcription.speakers,
+      });
 
       const result = await this.prisma.$transaction(
         async (tx) => {
-          const savedTranscription =
-            await tx.transcription.create({
-              data: {
-                sessionId,
-                providerId: transcription.transcriptionId,
-                provider: 'ASSEMBLY_AI',
-                transcript: transcription.transcript!,
-                speakers: transcription.speakers,
-                confidence: transcription.confidence,
-                audioDuration: transcription.audioDuration,
-                processingTimeMs:
-                  transcription.processingTimeMs,
-              },
-            });
+          const savedTranscription = await tx.transcription.create({
+            data: {
+              sessionId,
+              providerId: transcription.transcriptionId,
+              provider: 'ASSEMBLY_AI',
+              transcript: transcription.transcript!,
+              speakers: transcription.speakers,
+              confidence: transcription.confidence,
+              audioDuration: transcription.audioDuration,
+              processingTimeMs: transcription.processingTimeMs,
+            },
+          });
 
-          const clinicalNote =
-            await tx.clinicalNote.create({
-              data: {
-                transcriptionId: savedTranscription.id,
-                originalNote: generatedNote.clinicalNote,
-                currentNote: generatedNote.clinicalNote,
-                status: 'DRAFT',
-                provider: 'GEMINI',
-                model:
-                  this.configService.getOrThrow<string>(
-                    'GEMINI_MODEL',
-                  ),
-                processingTimeMs:
-                  generatedNote.processingTimeMs,
-              },
-            });
+          const clinicalNote = await tx.clinicalNote.create({
+            data: {
+              transcriptionId: savedTranscription.id,
+              originalNote: generatedNote.clinicalNote,
+              currentNote: generatedNote.clinicalNote,
+              status: 'DRAFT',
+              provider: 'GEMINI',
+              model: this.configService.getOrThrow<string>('GEMINI_MODEL'),
+              processingTimeMs: generatedNote.processingTimeMs,
+            },
+          });
 
           await tx.documentationSession.update({
             where: {
@@ -124,9 +106,9 @@ export class ClinicalDocumentationService {
           };
         },
         {
-    maxWait: 10000,
-    timeout: 15000,
-  },
+          maxWait: 10000,
+          timeout: 15000,
+        },
       );
 
       return {
@@ -136,12 +118,9 @@ export class ClinicalDocumentationService {
         clinicalNote: result.clinicalNote,
         requiresClinicianReview: true,
         metrics: {
-          transcriptionTimeMs:
-            transcription.processingTimeMs,
-          noteGenerationTimeMs:
-            generatedNote.processingTimeMs,
-          totalProcessingTimeMs:
-            Date.now() - startTime,
+          transcriptionTimeMs: transcription.processingTimeMs,
+          noteGenerationTimeMs: generatedNote.processingTimeMs,
+          totalProcessingTimeMs: Date.now() - startTime,
         },
       };
     } catch (error) {

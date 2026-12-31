@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { stage, useNotes } from "@/src/features/clinical-notes/api";
 import { Entries, Failure, Title } from "@/src/components/common/workspace";
+import { ClinicalNoteSkeleton } from "@/src/components/common/clinical-note-skeleton";
 export default function Notes() {
   const q = useNotes();
   const [filter, set] = useState("");
@@ -41,7 +42,7 @@ export default function Notes() {
         {q.isError ? (
           <Failure error={q.error} reload={q.refetch} />
         ) : q.isPending ? (
-          "Loading…"
+          <ClinicalNoteSkeleton/>
         ) : (
           <Entries
             notes={rows.filter(
